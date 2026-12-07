@@ -1,14 +1,15 @@
-// Ruta de registro de inasistencias — Responsable: Elian Tapia
+// HU-12: ruta para registrar que un animal no asistió al operativo desde el funcionario
 const express = require("express");
 const { requerirPerfil } = require("../middlewares/auth");
 const { registrarInasistencia } = require("../services/inasistenciasService");
 const { enviarError } = require("../middlewares/validaciones");
 
-const router = express.Router({ mergeParams: true });
+const router = express.Router();
 
-// Marcar inasistencia de una inscripción (funcionario o veterinario)
+// Esta ruta se monta en /api/operativos, por eso el path incluye ":id/inscripciones"
+// URL final: PATCH /api/operativos/:id/inscripciones/:inscId/inasistencia
 router.patch(
-  "/:inscId/inasistencia",
+  "/:id/inscripciones/:inscId/inasistencia",
   requerirPerfil(["funcionario", "veterinario"]),
   async (req, res) => {
     try {

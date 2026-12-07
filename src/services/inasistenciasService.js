@@ -1,21 +1,10 @@
-// Servicio de registro de inasistencias y evaluación de bloqueo (HU-09 / HU-12) — Responsable: Elian Tapia
+// HU-12: registrar inasistencia como funcionario y la HU-09: revisar si el tutor quedo bloqueado.
 const mongoose = require("mongoose");
 const Inscripcion = require("../models/Inscripcion");
 const { consultarBloqueo } = require("./bloqueoService");
+const { notificarSeguro } = require("./notificacionesService");
 
-// Avisa al tutor si el servicio de notificaciones ya está disponible
-async function notificarTutor(datos) {
-  try {
-    const { crearNotificacion } = require("./notificacionesService");
-    if (typeof crearNotificacion === "function") {
-      await crearNotificacion(datos);
-    }
-  } catch {
-    // Si aún no está cargado el servicio de notificaciones, continúa sin fallar
-  }
-}
-
-// Marca una inscripción como "no_asistio" y devuelve el estado de bloqueo actualizado
+// Marca una inscripción como "no asistio" y devuelve el estado de bloqueo actualizado
 async function registrarInasistencia({ operativoId, inscId }) {
   if (mongoose.connection.readyState !== 1) {
     return { ok: false, status: 503, codigo: "DB_NO_DISPONIBLE", mensaje: "Base de datos no disponible" };
@@ -30,28 +19,31 @@ async function registrarInasistencia({ operativoId, inscId }) {
     return { ok: false, status: 404, codigo: "INSCRIPCION_NO_ENCONTRADA", mensaje: "La inscripción no existe" };
   }
 
-  if (["cancelado", "cancelada", "atendido", "asistio"].includes(inscripcion.estado)) {
+  // Solo puede faltar quien tenía cupo (estado inscrito)
+  if (inscripcion.estado !== "inscrito") {
     return {
       ok: false,
       status: 409,
       codigo: "ESTADO_INVALIDO",
-      mensaje: "No se puede marcar inasistencia en este estado"
+      mensaje: `No se puede marcar inasistencia en una inscripción con estado ${inscripcion.estado}`
     };
   }
 
   inscripcion.estado = "no_asistio";
   await inscripcion.save();
 
+  // HU-09: con esta falta puede quedar bloqueado
   const bloqueo = await consultarBloqueo(inscripcion.tutorRut);
 
-  await notificarTutor({
+  // HU-03: avisa al tutor
+  await notificarSeguro({
     tutorRut: inscripcion.tutorRut,
     operativoId: String(operativoId),
     inscripcionId: String(inscripcion._id),
     animalId: inscripcion.animalId,
     tipoEvento: "inasistencia",
     mensaje: bloqueo.bloqueado
-      ? `Se registró inasistencia para ${inscripcion.animalId}. Tutor bloqueado hasta ${bloqueo.hasta}`
+      ? `Se registró inasistencia para ${inscripcion.animalId}. Quedas bloqueado hasta ${bloqueo.hasta}`
       : `Se registró inasistencia para ${inscripcion.animalId}`
   });
 

@@ -65,3 +65,46 @@ li span {
 .error {
   color: #b3261e;
 }
+
+/* El atributo hidden siempre oculta, aunque otra regla use display */
+[hidden] {
+  display: none !important;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.9rem;
+}
+
+/* HU-06: selects de sede y especies con tamaño legible */
+#sedeId {
+  min-width: 240px;
+}
+#especies {
+  min-width: 240px;
+  min-height: 8rem;
+}
+
+#procInscripcion {
+  min-width: 280px;
+}
+
+/* Contenedores de campos del procedimiento (se muestran según el tipo) */
+#camposEsterilizacion,
+#camposChipeo {
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+#campoAlta {
+  flex-direction: row;
+  align-items: center;
+}
+
+.resultado {
+  margin: 0.5rem 0 0;
+  min-height: 1.2rem;
+}
