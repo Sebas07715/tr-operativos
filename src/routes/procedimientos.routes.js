@@ -1,4 +1,4 @@
-// HU-04 y HU-10 — Rutas de asistencia y procedimientos clínicos — Responsable: Jorge Vallejos
+// HU-04 y HU-10: asistencia y registro clínico (usa el patrón Factory Method)
 const express = require("express");
 const mongoose = require("mongoose");
 const Inscripcion = require("../models/Inscripcion");
@@ -10,13 +10,39 @@ const { enviarError, validarCamposRequeridos } = require("../middlewares/validac
 
 const router = express.Router({ mergeParams: true });
 
+// Respaldo en memoria si no hay MongoDB conectado
 const procedimientosMemoria = [];
 
 function dbConectada() {
   return mongoose.connection.readyState === 1;
 }
 
-// Consultar procedimiento clínico de una inscripción
+// Crea el procedimiento con la fábrica, lo valida y arma el registro para guardar.
+// Campos planos del body: pesoAnimal, tipoAnestesia, medicacion, numeroChip,
+// ubicacionChip, observaciones, altaMedica
+function armarRegistro(req, operativoId, inscripcionId, animalId) {
+  const datos = { ...(req.body.datosClinicos || {}), ...req.body };
+
+  const procedimiento = ProcedimientoFactory.crearProcedimiento(req.body.tipo, datos);
+  procedimiento.validar(); // si falta algo, lanza un error 400
+  const resultado = procedimiento.registrarProcedimiento(req.usuario.rut);
+
+  return {
+    operativoId,
+    inscripcionId,
+    animalId,
+    tipo: resultado.tipo,
+    asistio: true,
+    veterinarioRut: req.usuario.rut || "",
+    veterinarioNombre: req.usuario.nombre || "",
+    observaciones: String(datos.observaciones || "").trim(),
+    detalleClinico: resultado.detalle,
+    altaMedica: Boolean(datos.altaMedica),
+    fechaAtencion: resultado.fecha.toISOString()
+  };
+}
+
+// Consultar el procedimiento clínico de una inscripción
 router.get("/", requerirPerfil(), async (req, res) => {
   try {
     const { id, inscId } = req.params;
@@ -45,7 +71,7 @@ router.get("/", requerirPerfil(), async (req, res) => {
   }
 });
 
-// HU-04: Confirmar asistencia de la inscripción (funcionario, veterinario o admin)
+// HU-04: el funcionario confirma que el animal asistió
 router.patch("/asistencia", requerirPerfil(["funcionario", "veterinario", "admin"]), async (req, res) => {
   try {
     if (!dbConectada()) {
@@ -67,7 +93,7 @@ router.patch("/asistencia", requerirPerfil(["funcionario", "veterinario", "admin
   }
 });
 
-// HU-04 y HU-10: Registrar atención clínica y alta médica con Factory Method (veterinario/admin)
+// HU-04 y HU-10: el veterinario registra la atención clínica y el alta médica
 router.post("/", requerirPerfil(["veterinario", "admin"]), async (req, res) => {
   try {
     const { id, inscId } = req.params;
@@ -75,9 +101,6 @@ router.post("/", requerirPerfil(["veterinario", "admin"]), async (req, res) => {
     if (faltantes.length > 0) {
       return enviarError(res, 400, "DATOS_INVALIDOS", "El campo 'tipo' es obligatorio (esterilizacion, chipeo o control_postoperatorio)");
     }
-
-    let animalId = String(req.body.animalId || "").trim();
-    const altaMedica = Boolean(req.body.altaMedica || req.body.datosClinicos?.altaMedica);
 
     if (dbConectada()) {
       if (!mongoose.Types.ObjectId.isValid(inscId)) {
@@ -88,92 +111,42 @@ router.post("/", requerirPerfil(["veterinario", "admin"]), async (req, res) => {
       if (!inscripcion) {
         return enviarError(res, 404, "INSCRIPCION_NO_ENCONTRADA", "La inscripción no pertenece a este operativo");
       }
-      if (inscripcion.estado === "cancelado" || inscripcion.estado === "cancelada") {
-        return enviarError(res, 409, "INSCRIPCION_CANCELADA", "No se puede atender una inscripción cancelada");
+
+      // Solo se atiende a quien tiene cupo: inscrito, asistio o atendido (control posterior)
+      if (!["inscrito", "asistio", "atendido"].includes(inscripcion.estado)) {
+        return enviarError(
+          res,
+          409,
+          "ESTADO_NO_ATENDIBLE",
+          `No se puede atender una inscripción con estado ${inscripcion.estado}`
+        );
       }
 
-      animalId = inscripcion.animalId;
-
-      const instancia = ProcedimientoFactory.crear(req.body.tipo, {
-        operativoId: id,
-        inscripcionId: inscId,
-        animalId,
-        veterinario: req.usuario,
-        observaciones: req.body.observaciones,
-        datosClinicos: req.body.datosClinicos || {}
-      });
-
-      const registro = typeof instancia.construirRegistro === "function"
-        ? instancia.construirRegistro()
-        : {
-            operativoId: id,
-            inscripcionId: inscId,
-            animalId,
-            tipo: req.body.tipo,
-            asistio: true,
-            veterinarioRut: req.usuario.rut,
-            veterinarioNombre: req.usuario.nombre || "",
-            observaciones: String(req.body.observaciones || "").trim(),
-            detalleClinico: req.body.datosClinicos || req.body,
-            fechaAtencion: new Date().toISOString()
-          };
-
-      const creado = await Procedimiento.create({
-        ...registro,
-        altaMedica
-      });
+      const registro = armarRegistro(req, id, inscId, inscripcion.animalId);
+      const creado = await Procedimiento.create(registro);
 
       inscripcion.estado = "atendido";
       await inscripcion.save();
 
-      return res.status(201).json({
-        id: creado._id,
-        datos: creado
-      });
+      return res.status(201).json({ id: creado._id, datos: creado });
     }
 
-    // Respaldo en memoria para pruebas locales sin MongoDB
+    // Sin MongoDB (solo pruebas locales): hay que indicar el animalId en el body
+    const animalId = String(req.body.animalId || "").trim();
     if (!animalId) {
       return enviarError(res, 400, "DATOS_INVALIDOS", "En modo memoria local debe incluir animalId");
     }
 
-    const instancia = ProcedimientoFactory.crear(req.body.tipo, {
-      operativoId: id,
-      inscripcionId: inscId,
-      animalId,
-      veterinario: req.usuario,
-      observaciones: req.body.observaciones,
-      datosClinicos: req.body.datosClinicos || {}
-    });
-
-    const registroLocal = typeof instancia.construirRegistro === "function"
-      ? instancia.construirRegistro()
-      : {
-          operativoId: id,
-          inscripcionId: inscId,
-          animalId,
-          tipo: req.body.tipo,
-          asistio: true,
-          veterinarioRut: req.usuario.rut,
-          veterinarioNombre: req.usuario.nombre || "",
-          observaciones: String(req.body.observaciones || "").trim(),
-          detalleClinico: req.body.datosClinicos || req.body,
-          fechaAtencion: new Date().toISOString()
-        };
-
     const creadoLocal = {
       _id: `proc_${Date.now()}`,
-      ...registroLocal,
-      altaMedica,
+      ...armarRegistro(req, id, inscId, animalId),
       createdAt: new Date().toISOString()
     };
     procedimientosMemoria.push(creadoLocal);
 
-    return res.status(201).json({
-      id: creadoLocal._id,
-      datos: creadoLocal
-    });
+    return res.status(201).json({ id: creadoLocal._id, datos: creadoLocal });
   } catch (err) {
+    // Los errores de validación de la fábrica traen status 400
     if (err.status) {
       return enviarError(res, err.status, err.codigo || "DATOS_INVALIDOS", err.message);
     }

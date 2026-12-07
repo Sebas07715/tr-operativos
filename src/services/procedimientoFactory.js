@@ -1,4 +1,4 @@
-// HU-10 (fábrica de procedimientos) — Responsable: Jorge Vallejos
+// HU-10 (fábrica de procedimientos — Patrón Factory Method) — Responsable: Jorge Vallejos
 const { datosInvalidos, esTexto } = require("../middlewares/validaciones");
 
 class Procedimiento {
@@ -79,20 +79,25 @@ class ControlPostoperatorio extends Procedimiento {
   tipo = "control_postoperatorio";
 
   validar() {
-    const { observaciones, altaMedica } = this.datos;
+    const { observaciones, altaMedica, medicacion } = this.datos;
     if (!esTexto(observaciones, 3, 500)) {
       throw datosInvalidos("observaciones es obligatorio (3 a 500 caracteres)");
     }
     if (typeof altaMedica !== "boolean") {
       throw datosInvalidos("altaMedica debe ser true o false");
     }
+    // HU-10: la medicación postoperatoria es opcional
+    if (medicacion !== undefined && medicacion !== null && medicacion !== "" && !esTexto(medicacion, 1, 200)) {
+      throw datosInvalidos("medicacion debe ser texto de hasta 200 caracteres");
+    }
   }
 
   detalle() {
-    const { observaciones, altaMedica } = this.datos;
+    const { observaciones, altaMedica, medicacion } = this.datos;
     return {
       observaciones: String(observaciones).trim(),
-      altaMedica
+      altaMedica,
+      medicacion: medicacion ? String(medicacion).trim() : null
     };
   }
 }
@@ -111,7 +116,6 @@ class ProcedimientoFactory {
     }
   }
 
-  // Alias por si algún archivo previo invoca ProcedimientoFactory.crear(...)
   static crear(tipo, datos) {
     return ProcedimientoFactory.crearProcedimiento(tipo, datos);
   }
