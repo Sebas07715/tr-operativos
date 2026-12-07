@@ -5,9 +5,10 @@ const { enviarError } = require("../middlewares/validaciones");
 
 const router = express.Router();
 
+
 // HU-01: Consultar estado en tiempo real de un animal desde el M1
 router.get(
-  "/animales/:animalId/estado",
+  ["/animales/:animalId", "/animales/:animalId/estado"],
   requerirPerfil(["funcionario", "veterinario", "jefatura", "admin"]),
   async (req, res) => {
     try {
