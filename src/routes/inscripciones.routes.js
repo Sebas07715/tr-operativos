@@ -6,6 +6,8 @@ const { requerirPerfil } = require("../middlewares/auth");
 const { validarElegibilidadAnimal } = require("../services/elegibilidadInscripcion");
 const { asignarCupoOEspera } = require("../services/cupoService");
 const { consultarBloqueo } = require("../services/bloqueoService");
+const { cancelarInscripcion } = require("../services/inscripcionesService");
+const { notificarSeguro } = require("../services/notificacionesService");
 const {
   enviarError,
   obtenerPaginacion,
@@ -14,25 +16,33 @@ const {
 
 const router = express.Router({ mergeParams: true });
 
+// Respaldo en memoria si no hay MongoDB conectado
 const inscripcionesMemoria = [];
 
 function dbConectada() {
   return mongoose.connection.readyState === 1;
 }
 
-function normalizarRut(rut = "") {
-  return String(rut).replace(/\./g, "").replace(/\s+/g, "").trim().toLowerCase();
+// HU-05: vecino y comunitario solo ven sus propias inscripciones
+function esTutor(usuario) {
+  return ["vecino", "comunitario"].includes(usuario.perfil);
 }
 
+// Listar inscripciones de un operativo (paginado)
 router.get("/", requerirPerfil(), async (req, res) => {
   try {
     const { id } = req.params;
     const { page, limit, skip } = obtenerPaginacion(req.query);
 
     if (dbConectada()) {
+      const filtro = { operativoId: id };
+      if (esTutor(req.usuario)) {
+        filtro.tutorRut = req.usuario.rut;
+      }
+
       const [items, total] = await Promise.all([
-        Inscripcion.find({ operativoId: id }).sort({ createdAt: 1 }).skip(skip).limit(limit).lean(),
-        Inscripcion.countDocuments({ operativoId: id })
+        Inscripcion.find(filtro).sort({ createdAt: 1 }).skip(skip).limit(limit).lean(),
+        Inscripcion.countDocuments(filtro)
       ]);
 
       return res.status(200).json({
@@ -44,7 +54,10 @@ router.get("/", requerirPerfil(), async (req, res) => {
       });
     }
 
-    const filtradas = inscripcionesMemoria.filter((ins) => ins.operativoId === id);
+    const filtradas = inscripcionesMemoria.filter(
+      (ins) =>
+        ins.operativoId === id && (!esTutor(req.usuario) || ins.tutorRut === req.usuario.rut)
+    );
     const total = filtradas.length;
     const datos = filtradas.slice(skip, skip + limit);
 
@@ -60,6 +73,7 @@ router.get("/", requerirPerfil(), async (req, res) => {
   }
 });
 
+// HU-07 y HU-02: inscribir un animal (si no hay cupo queda en lista de espera)
 router.post(
   "/",
   requerirPerfil(["vecino", "comunitario", "funcionario", "admin"]),
@@ -96,6 +110,7 @@ router.post(
         }
       }
 
+      // Consulta al M1 (solo GET): el animal debe existir y ser elegible
       const elegibilidad = await validarElegibilidadAnimal({
         animalId,
         tipoProcedimiento,
@@ -108,7 +123,7 @@ router.post(
         return enviarError(res, elegibilidad.status, elegibilidad.codigo, elegibilidad.mensaje);
       }
 
-      // HU-09 (Elian): verifica si el tutor está bloqueado por inasistencias reiteradas
+      // HU-09: un tutor bloqueado por inasistencias reiteradas no puede inscribir
       const bloqueo = await consultarBloqueo(elegibilidad.rutTutor);
       if (bloqueo.bloqueado) {
         return enviarError(
@@ -120,6 +135,25 @@ router.post(
       }
 
       const dbActiva = dbConectada();
+
+      // El mismo animal no puede estar dos veces activo en el mismo operativo
+      const yaInscrito = dbActiva
+        ? await Inscripcion.findOne({
+            operativoId: id,
+            animalId,
+            estado: { $in: ["inscrito", "lista_espera"] }
+          })
+        : inscripcionesMemoria.find(
+            (ins) =>
+              ins.operativoId === id &&
+              ins.animalId === animalId &&
+              ["inscrito", "lista_espera"].includes(ins.estado)
+          );
+      if (yaInscrito) {
+        return enviarError(res, 409, "ANIMAL_YA_INSCRITO", "El animal ya está inscrito en este operativo");
+      }
+
+      // Decide si queda con cupo o en lista de espera
       const { estado, posicionEspera } = await asignarCupoOEspera({
         dbActiva,
         operativoId: id,
@@ -138,93 +172,64 @@ router.post(
         registradoPor: req.usuario.rut || req.usuario.nombre || "usuario"
       };
 
+      let creada;
       if (dbActiva) {
-        const creada = await Inscripcion.create(payload);
-        return res.status(201).json({ id: creada._id, datos: creada });
+        creada = await Inscripcion.create(payload);
+      } else {
+        creada = {
+          _id: `insc_${Date.now()}`,
+          ...payload,
+          createdAt: new Date().toISOString()
+        };
+        inscripcionesMemoria.push(creada);
       }
 
-      const creadaLocal = {
-        _id: `insc_${Date.now()}`,
-        ...payload,
-        createdAt: new Date().toISOString()
-      };
-      inscripcionesMemoria.push(creadaLocal);
+      // HU-03: avisa al tutor si quedó inscrito o en lista de espera
+      await notificarSeguro({
+        tutorRut: creada.tutorRut,
+        operativoId: String(id),
+        inscripcionId: String(creada._id),
+        animalId,
+        tipoEvento: estado === "inscrito" ? "inscripcion" : "lista_espera",
+        mensaje:
+          estado === "inscrito"
+            ? `${animalId} quedó inscrito en el operativo ${id}`
+            : `${animalId} quedó en lista de espera (posición ${posicionEspera}) en el operativo ${id}`
+      });
 
-      return res.status(201).json({ id: creadaLocal._id, datos: creadaLocal });
+      return res.status(201).json({ id: creada._id, datos: creada });
     } catch {
       return enviarError(res, 500, "ERROR_INSCRIBIR", "No se pudo procesar la inscripción");
     }
   }
 );
 
+// HU-08: cancelar una inscripción activa (la lógica y la promoción están en el servicio)
 router.patch(
   "/:inscId/cancelar",
   requerirPerfil(["vecino", "comunitario", "admin"]),
   async (req, res) => {
     try {
-      const { id, inscId } = req.params;
-      const perfil = req.usuario?.perfil || "";
+      const resultado = await cancelarInscripcion({
+        dbActiva: dbConectada(),
+        operativoId: req.params.id,
+        inscId: req.params.inscId,
+        usuario: req.usuario,
+        inscripcionesMemoria
+      });
 
-      if (dbConectada()) {
-        if (!mongoose.Types.ObjectId.isValid(inscId)) {
-          return enviarError(res, 404, "INSCRIPCION_NO_ENCONTRADA", "La inscripción no existe");
-        }
-        const insc = await Inscripcion.findOne({ _id: inscId, operativoId: id });
-        if (!insc) {
-          return enviarError(res, 404, "INSCRIPCION_NO_ENCONTRADA", "La inscripción no existe");
-        }
-        if (
-          ["vecino", "comunitario"].includes(perfil) &&
-          normalizarRut(insc.tutorRut) !== normalizarRut(req.usuario.rut)
-        ) {
-          return enviarError(res, 403, "PROHIBIDO", "Solo puedes cancelar inscripciones de tu propio animal");
-        }
-        if (!["inscrito", "lista_espera"].includes(insc.estado)) {
-          return enviarError(
-            res,
-            409,
-            "ESTADO_NO_CANCELABLE",
-            "La inscripción no se puede cancelar en su estado actual"
-          );
-        }
-
-        const estadoAnterior = insc.estado;
-        insc.estado = "cancelado";
-        await insc.save();
-
-        if (estadoAnterior === "inscrito" && mongoose.Types.ObjectId.isValid(id)) {
-          await Operativo.findByIdAndUpdate(id, { $inc: { cuposDisponibles: 1 } });
-        }
-
-        return res.status(200).json({ datos: insc });
+      if (!resultado.ok) {
+        return enviarError(res, resultado.status, resultado.codigo, resultado.mensaje);
       }
 
-      const idx = inscripcionesMemoria.findIndex((i) => i._id === inscId && i.operativoId === id);
-      if (idx === -1) {
-        return enviarError(res, 404, "INSCRIPCION_NO_ENCONTRADA", "La inscripción no existe");
-      }
-      const insc = inscripcionesMemoria[idx];
-      if (
-        ["vecino", "comunitario"].includes(perfil) &&
-        normalizarRut(insc.tutorRut) !== normalizarRut(req.usuario.rut)
-      ) {
-        return enviarError(res, 403, "PROHIBIDO", "Solo puedes cancelar inscripciones de tu propio animal");
-      }
-      if (!["inscrito", "lista_espera"].includes(insc.estado)) {
-        return enviarError(
-          res,
-          409,
-          "ESTADO_NO_CANCELABLE",
-          "La inscripción no se puede cancelar en su estado actual"
-        );
-      }
-
-      insc.estado = "cancelado";
-      return res.status(200).json({ datos: insc });
+      return res.status(200).json({
+        id: resultado.datos._id,
+        datos: resultado.datos,
+        promovida: resultado.promovida
+      });
     } catch {
       return enviarError(res, 500, "ERROR_CANCELAR_INSCRIPCION", "No se pudo cancelar la inscripción");
     }
   }
 );
-
 module.exports = router;
