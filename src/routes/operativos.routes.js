@@ -1,6 +1,7 @@
 const express = require("express");
 const mongoose = require("mongoose");
 const Operativo = require("../models/Operativo");
+const Inscripcion = require("../models/Inscripcion");
 const { requerirPerfil } = require("../middlewares/auth");
 const { consultarCatalogoNucleo } = require("../services/nucleoClient");
 const {
@@ -90,8 +91,8 @@ router.get("/:id", requerirPerfil(), async (req, res) => {
   }
 });
 
-// HU-06: Registrar un nuevo operativo (solo perfil funcionario)
-router.post("/", requerirPerfil(["funcionario"]), async (req, res) => {
+// HU-06: Registrar un nuevo operativo (funcionario y admin)
+router.post("/", requerirPerfil(["funcionario", "admin"]), async (req, res) => {
   try {
     const faltantes = validarCamposRequeridos(req.body, [
       "sede",
@@ -208,4 +209,49 @@ router.post("/", requerirPerfil(["funcionario"]), async (req, res) => {
   }
 });
 
+// Eliminar un operativo: solo quien lo creó (funcionario o admin) y si no tiene inscripciones activas
+router.delete("/:id", requerirPerfil(["funcionario", "admin"]), async (req, res) => {
+  try {
+    const { id } = req.params;
+    const miRut = req.usuario.rut || req.usuario.nombre || "funcionario";
+
+    if (dbConectada()) {
+      if (!mongoose.Types.ObjectId.isValid(id)) {
+        return enviarError(res, 404, "OPERATIVO_NO_ENCONTRADO", "El operativo solicitado no existe");
+      }
+      const operativo = await Operativo.findById(id);
+      if (!operativo) {
+        return enviarError(res, 404, "OPERATIVO_NO_ENCONTRADO", "El operativo solicitado no existe");
+      }
+      if (operativo.funcionarioResponsable !== miRut) {
+        return enviarError(res, 403, "SIN_PERMISO", "Solo puedes eliminar operativos creados por ti");
+      }
+
+      const activas = await Inscripcion.countDocuments({
+        operativoId: id,
+        estado: { $in: ["inscrito", "lista_espera", "asistio"] }
+      });
+      if (activas > 0) {
+        return enviarError(res, 409, "OPERATIVO_CON_INSCRIPCIONES", "El operativo tiene inscripciones activas y no se puede eliminar");
+      }
+
+      await operativo.deleteOne();
+      return res.status(200).json({ id, eliminado: true });
+    }
+
+    const posicion = operativosMemoria.findIndex((op) => op._id === id);
+    if (posicion === -1) {
+      return enviarError(res, 404, "OPERATIVO_NO_ENCONTRADO", "El operativo solicitado no existe");
+    }
+    if (operativosMemoria[posicion].funcionarioResponsable !== miRut) {
+      return enviarError(res, 403, "SIN_PERMISO", "Solo puedes eliminar operativos creados por ti");
+    }
+    operativosMemoria.splice(posicion, 1);
+    return res.status(200).json({ id, eliminado: true });
+  } catch {
+    return enviarError(res, 500, "ERROR_ELIMINAR_OPERATIVO", "No se pudo eliminar el operativo");
+  }
+});
+
 module.exports = router;
+module.exports.operativosMemoria = operativosMemoria;

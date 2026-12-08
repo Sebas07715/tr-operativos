@@ -5,27 +5,47 @@ Backend y frontend web del Módulo 2 para la gestión de operativos de esteriliz
 # Estructura del proyecto
 
 - src/: servidor Express, rutas, modelos de Mongoose, servicios y middlewares.
-- public/: interfaz web ('index.html', 'estilos.css' y 'app.js').
-- tests/: pruebas automatizadas ('reglas.test.js').
-- 'scripts/': scripts de soporte ('seed.js' para carga inicial y 'probar.js' para verificación contra el servidor).
+- public/: interfaz web.
+- tests/: pruebas automatizadas.
+- scripts/: scripts de soporte.
 - 'package.json': dependencias y comandos npm del proyecto.
 
 # Instalación y ejecución local
-1. Clonar el reposiotrio:
+1. Clonar el repositorio:
 
 git clone https://github.com/Sebas07715/tr-operativos.git
 
-2. Para instalar dependencias utilizar el siguiente comando dentro de la terminal de:
+2. Si ocurren errores para clonar el repositorio es porque no se tiene instalado git:
+-Para verificar en la terminal s quedo instalado dentro de Visual Studio sino cerrar la pagina y volver a probar.
+git -v
 
-- Verificar si esta dentro de tr-operativos:
+- Enlace para instalar git:
+http://git-scm.com/install/windows
+
+Si no se reconoce node instalar preferiblemente una versión desde 20.0.0 LTS hacia adelante.
+https://nodejs.org/es/download
+
+3. Verificar si se está dentro de tr-operativos:
 
 \Users\usuario\Downloads\nucleo-tr-local\tr-operativos>
 
-- Si no utilizar:
+- Si no, utilizar:
 
-cd (nombre de la carpeta clonada)
+cd tr-operativos
 
-- Cuando se vea dentro de la terminal que se esta dentro de la carpeta operativos, utilizar el comando de:
+5. Crear el archivo .env en la raíz del proyecto con las variables de entorno y dentro colocar el siguiente fragmento de codigo: 
+'''
+PORT=4000
+NUCLEO_URL=https://nucleo-tr.onrender.com
+M1_URL=https://nucleo-tr.onrender.com
+MONGODB_URI=mongodb+srv://Onredner:i551oDOHhtsx0txA@tr-operativos.weaxcby.mongodb.net/y
+'''
+
+6. Por ultimo para instalar dependencias y arrancar el servidor utilizar:
 
 npm install
+npm start
 
+7. Para verlo directo en línea sin instalar nada, entra a Render:
+
+https://tr-operativos.onrender.com/

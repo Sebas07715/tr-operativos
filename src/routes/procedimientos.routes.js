@@ -10,7 +10,6 @@ const { enviarError, validarCamposRequeridos } = require("../middlewares/validac
 
 const router = express.Router({ mergeParams: true });
 
-// Respaldo en memoria si no hay MongoDB conectado
 const procedimientosMemoria = [];
 
 function dbConectada() {
@@ -18,8 +17,7 @@ function dbConectada() {
 }
 
 // Crea el procedimiento con la fábrica, lo valida y arma el registro para guardar.
-// Campos planos del body: pesoAnimal, tipoAnestesia, medicacion, numeroChip,
-// ubicacionChip, observaciones, altaMedica
+
 function armarRegistro(req, operativoId, inscripcionId, animalId) {
   const datos = { ...(req.body.datosClinicos || {}), ...req.body };
 
@@ -71,8 +69,8 @@ router.get("/", requerirPerfil(), async (req, res) => {
   }
 });
 
-// HU-04: el funcionario confirma que el animal asistió
-router.patch("/asistencia", requerirPerfil(["funcionario", "veterinario", "admin"]), async (req, res) => {
+// HU-04: el funcionario (o admin) confirma que el animal asistió
+router.patch("/asistencia", requerirPerfil(["funcionario", "admin", "veterinario"]), async (req, res) => {
   try {
     if (!dbConectada()) {
       return enviarError(res, 503, "DB_NO_DISPONIBLE", "Base de datos no disponible");
@@ -131,7 +129,7 @@ router.post("/", requerirPerfil(["veterinario", "admin"]), async (req, res) => {
       return res.status(201).json({ id: creado._id, datos: creado });
     }
 
-    // Sin MongoDB (solo pruebas locales): hay que indicar el animalId en el body
+    
     const animalId = String(req.body.animalId || "").trim();
     if (!animalId) {
       return enviarError(res, 400, "DATOS_INVALIDOS", "En modo memoria local debe incluir animalId");

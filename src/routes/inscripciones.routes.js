@@ -4,7 +4,8 @@ const Operativo = require("../models/Operativo");
 const Inscripcion = require("../models/Inscripcion");
 const { requerirPerfil } = require("../middlewares/auth");
 const { validarElegibilidadAnimal } = require("../services/elegibilidadInscripcion");
-const { asignarCupoOEspera } = require("../services/cupoService");
+const { asignarCupoOEspera, recalcularCuposMemoria } = require("../services/cupoService");
+const { operativosMemoria } = require("./operativos.routes");
 const { consultarBloqueo } = require("../services/bloqueoService");
 const { cancelarInscripcion } = require("../services/inscripcionesService");
 const { notificarSeguro } = require("../services/notificacionesService");
@@ -16,7 +17,7 @@ const {
 
 const router = express.Router({ mergeParams: true });
 
-// Respaldo en memoria si no hay MongoDB conectado
+
 const inscripcionesMemoria = [];
 
 function dbConectada() {
@@ -108,6 +109,9 @@ router.post(
         if (operativoDoc.estado === "cerrado") {
           return enviarError(res, 409, "OPERATIVO_CERRADO", "El operativo está cerrado para inscripciones");
         }
+      } else {
+        
+        operativoDoc = operativosMemoria.find((op) => op._id === id) || null;
       }
 
       // Consulta al M1 (solo GET): el animal debe existir y ser elegible
@@ -136,21 +140,22 @@ router.post(
 
       const dbActiva = dbConectada();
 
-      // El mismo animal no puede estar dos veces activo en el mismo operativo
+      // Un animal solo puede tener UNA inscripción activa (en cualquier operativo)
       const yaInscrito = dbActiva
         ? await Inscripcion.findOne({
-            operativoId: id,
             animalId,
             estado: { $in: ["inscrito", "lista_espera"] }
           })
         : inscripcionesMemoria.find(
-            (ins) =>
-              ins.operativoId === id &&
-              ins.animalId === animalId &&
-              ["inscrito", "lista_espera"].includes(ins.estado)
+            (ins) => ins.animalId === animalId && ["inscrito", "lista_espera"].includes(ins.estado)
           );
       if (yaInscrito) {
-        return enviarError(res, 409, "ANIMAL_YA_INSCRITO", "El animal ya está inscrito en este operativo");
+        return enviarError(
+          res,
+          409,
+          "ANIMAL_YA_INSCRITO",
+          "El animal ya tiene una inscripción activa. Cancélala antes de inscribirlo de nuevo"
+        );
       }
 
       // Decide si queda con cupo o en lista de espera
@@ -182,6 +187,7 @@ router.post(
           createdAt: new Date().toISOString()
         };
         inscripcionesMemoria.push(creada);
+        recalcularCuposMemoria(operativoDoc, inscripcionesMemoria); // descuenta el cupo
       }
 
       // HU-03: avisa al tutor si quedó inscrito o en lista de espera
@@ -204,7 +210,7 @@ router.post(
   }
 );
 
-// HU-08: cancelar una inscripción activa (la lógica y la promoción están en el servicio)
+// HU-08: cancelar una inscripción activa 
 router.patch(
   "/:inscId/cancelar",
   requerirPerfil(["vecino", "comunitario", "admin"]),
@@ -222,6 +228,12 @@ router.patch(
         return enviarError(res, resultado.status, resultado.codigo, resultado.mensaje);
       }
 
+      if (!dbConectada()) {
+        // Sin MongoDB: devuelve el cupo liberado
+        const operativoMem = operativosMemoria.find((op) => op._id === req.params.id);
+        recalcularCuposMemoria(operativoMem, inscripcionesMemoria);
+      }
+
       return res.status(200).json({
         id: resultado.datos._id,
         datos: resultado.datos,
@@ -232,4 +244,5 @@ router.patch(
     }
   }
 );
+
 module.exports = router;
