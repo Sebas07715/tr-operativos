@@ -8,7 +8,7 @@ function dbConectada() {
   return mongoose.connection.readyState === 1;
 }
 
-// Registra una notificación para el tutor responsable (llamada desde inscripción, cancelación, asistencia o inasistencia)
+// Registra una notificación para el tutor responsable
 async function crearNotificacion({
   tutorRut,
   operativoId = "",
@@ -40,6 +40,17 @@ async function crearNotificacion({
   };
   notificacionesMemoria.unshift(creada);
   return creada;
+}
+
+// Igual que crearNotificacion, pero si falla no corta el flujo principal
+// (una inscripción no debe fallar solo porque no se pudo avisar al tutor)
+async function notificarSeguro(datos) {
+  try {
+    return await crearNotificacion(datos);
+  } catch (err) {
+    console.error("No se pudo crear la notificación:", err.message);
+    return null;
+  }
 }
 
 // Lista las notificaciones del usuario autenticado con paginación
@@ -91,6 +102,7 @@ async function marcarNotificacionLeida({ notiId, tutorRut }) {
 
 module.exports = {
   crearNotificacion,
+  notificarSeguro,
   listarMisNotificaciones,
   marcarNotificacionLeida
 };

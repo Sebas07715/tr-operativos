@@ -1,5 +1,5 @@
 // Prueba rápida de integración contra servidor local — Responsable: Tamara Tarque
-const BASE = process.env.API_URL || "http://localhost:3000/api/operativos";
+const BASE = process.env.API_URL || "http://localhost:4000/api/operativos";
 
 async function probarFlujo() {
   console.log(`Probando servidor en: ${BASE}`);
@@ -11,7 +11,6 @@ async function probarFlujo() {
   }
   console.log("1. /salud OK:", salud.modulo);
 
-  // Si se pasa TOKEN_PRUEBA en .env, verifica listado de operativos autenticados
   if (process.env.TOKEN_PRUEBA) {
     const resOps = await fetch(BASE, {
       headers: { Authorization: `Bearer ${process.env.TOKEN_PRUEBA}` }
