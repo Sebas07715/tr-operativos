@@ -52,7 +52,8 @@ test("las rutas de HU-01, HU-03, HU-09 y HU-12 están montadas (401 sin token)",
     ["GET", "/bloqueos/11111111-1"],
     ["PATCH", "/abc/inscripciones/def/inasistencia"],
     ["PATCH", "/abc/inscripciones/def/procedimiento/asistencia"],
-    ["PATCH", "/abc/inscripciones/def/cancelar"]
+    ["PATCH", "/abc/inscripciones/def/cancelar"],
+    ["DELETE", "/abc"]
   ];
 
   for (const [metodo, ruta] of pruebas) {

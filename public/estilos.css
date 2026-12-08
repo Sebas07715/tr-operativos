@@ -78,14 +78,6 @@ label {
   font-size: 0.9rem;
 }
 
-/* HU-06: selects de sede y especies con tamaño legible */
-#sedeId {
-  min-width: 240px;
-}
-#especies {
-  min-width: 240px;
-  min-height: 8rem;
-}
 
 #procInscripcion {
   min-width: 280px;
@@ -107,4 +99,80 @@ label {
 .resultado {
   margin: 0.5rem 0 0;
   min-height: 1.2rem;
+}
+
+/* ===== Orden visual simple ===== */
+
+/* Formulario de crear operativo en 2 columnas */
+.grid-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  align-items: start;
+}
+.campo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.campo.ancho {
+  grid-column: 1 / -1;
+}
+.campo small {
+  color: #52606d;
+}
+.etiqueta {
+  font-size: 0.9rem;
+}
+
+/* Especies con checkboxes */
+.checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 6px 0;
+}
+.checks label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  font-size: 1rem;
+}
+
+/* Tarjetas de operativos */
+.tarjeta {
+  display: block;
+  border: 1px solid #d5dde5;
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.tarjeta h3 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+.tarjeta p {
+  margin: 0 0 6px;
+}
+.acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* Más espacio entre textos y botones */
+li button {
+  margin-left: 4px;
+}
+section h2 {
+  margin-bottom: 12px;
+}
+
+/* En pantallas angostas el formulario pasa a 1 columna */
+@media (max-width: 600px) {
+  .grid-form {
+    grid-template-columns: 1fr;
+  }
 }

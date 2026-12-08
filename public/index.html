@@ -52,30 +52,51 @@
       <ul id="listaNotificaciones"></ul>
     </section>
 
-    <!-- HU-06: solo funcionario crea operativos -->
-    <section data-perfiles="funcionario">
+    <!-- HU-06: funcionario y admin crean operativos -->
+    <section data-perfiles="funcionario admin">
       <h2>Crear operativo</h2>
-      <form id="formOperativo">
-        <label>Sede
+      <form id="formOperativo" class="grid-form">
+        <div class="campo">
+          <label for="sedeId">Sede</label>
           <select id="sedeId"></select>
-        </label>
-        <label>Especies (Ctrl o Cmd para elegir varias)
-          <select id="especies" multiple size="6"></select>
-        </label>
-        <label>Inicio <input id="fechaInicio" type="datetime-local" required /></label>
-        <label>Término <input id="fechaTermino" type="datetime-local" required /></label>
-        <label>Cupos
-          <input id="cupos" type="number" min="1" max="2500" placeholder="Cupos" required />
-        </label>
-        <label>Bloques horarios
-          <input id="bloques" placeholder="Ej: 09:00-12:00,14:00-17:00" />
-        </label>
-        <button type="submit">Crear</button>
+        </div>
+
+        <div class="campo">
+          <span class="etiqueta">Especies</span>
+          <div id="especies" class="checks"></div>
+        </div>
+
+        <div class="campo">
+          <label for="fechaInicio">Fecha y hora de inicio</label>
+          <input id="fechaInicio" type="datetime-local" required />
+          <small>Cuándo abre el operativo. Ej: 07-12-2026 08:30</small>
+        </div>
+
+        <div class="campo">
+          <label for="fechaTermino">Fecha y hora de término</label>
+          <input id="fechaTermino" type="datetime-local" required />
+          <small>El mismo día; cuando cierra el último bloque. Ej: 07-12-2026 14:30</small>
+        </div>
+
+        <div class="campo">
+          <label for="cupos">Cupos totales</label>
+          <input id="cupos" type="number" min="1" max="2500" placeholder="Ej: 40" required />
+        </div>
+
+        <div class="campo">
+          <label for="bloques">Bloques horarios</label>
+          <input id="bloques" placeholder="08:30-12:30, 13:30-14:30" required />
+          <small>Formato 24 h, separados por coma. Ej: 08:30-12:30, 13:30-14:30</small>
+        </div>
+
+        <div class="campo ancho">
+          <button type="submit">Crear operativo</button>
+        </div>
       </form>
     </section>
 
     <!-- HU-01 y HU-11: consultar el animal en el M1 -->
-    <section data-perfiles="funcionario veterinario jefatura admin">
+    <section data-perfiles="funcionario veterinario admin">
       <h2>Consultar animal (M1)</h2>
       <form id="formAnimal">
         <input id="consultaAnimalId" placeholder="ID animal (ej: SIM-000001)" required />
@@ -85,7 +106,7 @@
     </section>
 
     <!-- HU-09: consultar si un tutor está bloqueado -->
-    <section data-perfiles="funcionario jefatura admin">
+    <section data-perfiles="funcionario admin">
       <h2>Consultar bloqueo de un tutor</h2>
       <form id="formBloqueo">
         <input id="consultaRut" placeholder="RUT (ej: 11111111-1)" required />

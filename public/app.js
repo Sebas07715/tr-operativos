@@ -6,7 +6,8 @@ const estado = {
   usuario: JSON.parse(localStorage.getItem("usuarioOp") || "null"),
   operativoActual: null,
   inscripcionesPorOperativo: {},
-  nombresSedes: {} // código de sede -> nombre, para mostrarlo en la lista
+  nombresSedes: {}, // código de sede -> "Nombre (código)", para mostrarlo en la tarjeta
+  nombresEspecies: {} // código de especie -> nombre
 };
 
 const $ = (id) => document.getElementById(id);
@@ -185,6 +186,27 @@ function llenarSelect(select, lista, textoVacio) {
   });
 }
 
+// Especies como checkboxes simples (Perro, Gato... según el catálogo del Núcleo)
+function llenarChecks(contenedor, lista, textoVacio) {
+  contenedor.innerHTML = "";
+  if (lista.length === 0) {
+    const aviso = document.createElement("small");
+    aviso.textContent = textoVacio;
+    contenedor.appendChild(aviso);
+    return;
+  }
+  lista.forEach(({ valor, nombre }) => {
+    const etiqueta = document.createElement("label");
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.name = "especie";
+    check.value = valor;
+    etiqueta.appendChild(check);
+    etiqueta.appendChild(document.createTextNode(nombre));
+    contenedor.appendChild(etiqueta);
+  });
+}
+
 // El valor es el mismo campo que valida el backend: codigo, id o nombre
 function leerItemCatalogo(item) {
   if (typeof item === "string") return { valor: item, nombre: item };
@@ -199,35 +221,114 @@ async function cargarCatalogos() {
       pedirApi("/catalogos/especies")
     ]);
 
-    const sedes = extraerLista(respSedes).map(leerItemCatalogo).filter((s) => s.valor);
+    // La sede se muestra como "Nombre (código)", ej: Sede Vecinal Corvallis (SV-02)
+    const sedes = extraerLista(respSedes)
+      .map(leerItemCatalogo)
+      .filter((s) => s.valor)
+      .map((s) => ({ valor: s.valor, nombre: s.nombre === s.valor ? s.nombre : `${s.nombre} (${s.valor})` }));
     const especies = extraerLista(respEspecies).map(leerItemCatalogo).filter((e) => e.valor);
 
     estado.nombresSedes = {};
     sedes.forEach((s) => {
       estado.nombresSedes[s.valor] = s.nombre;
     });
+    estado.nombresEspecies = {};
+    especies.forEach((e) => {
+      estado.nombresEspecies[e.valor] = e.nombre;
+    });
 
     llenarSelect($("sedeId"), sedes, "No hay sedes disponibles");
-    llenarSelect($("especies"), especies, "No hay especies disponibles");
+    llenarChecks($("especies"), especies, "No hay especies disponibles");
   } catch (err) {
     llenarSelect($("sedeId"), [], "No se pudieron cargar las sedes");
-    llenarSelect($("especies"), [], "No se pudieron cargar las especies");
-    if (perfilActual() === "funcionario") {
+    llenarChecks($("especies"), [], "No se pudieron cargar las especies");
+    if (["funcionario", "admin"].includes(perfilActual())) {
       mostrarMensaje(`No se pudieron cargar los catálogos: ${err.message}`, true);
     }
   }
 }
 
+// --- Ayudas para fechas y horas ---
+
+function dosDigitos(n) {
+  return String(n).padStart(2, "0");
+}
+
+// 2026-12-07T11:30:00.000Z -> 07-12-2026 (hora local del navegador)
+function formatoFecha(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "sin fecha";
+  return `${dosDigitos(d.getDate())}-${dosDigitos(d.getMonth() + 1)}-${d.getFullYear()}`;
+}
+
+// 2026-12-07T11:30:00.000Z -> 08:30 (hora local, 24 h)
+function formatoHora(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "--:--";
+  return `${dosDigitos(d.getHours())}:${dosDigitos(d.getMinutes())}`;
+}
+
+function aMinutos(hhmm) {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+}
+
+function mismoDia(a, b) {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+const FORMATO_BLOQUE = /^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$/;
+
+// Revisa los bloques escritos (ej: "08:30-12:30, 13:30-14:30"). Devuelve { bloques } o { error }
+function leerBloques(texto, inicio, termino) {
+  const bloques = texto.split(",").map((b) => b.replace(/\s+/g, "")).filter(Boolean);
+  if (bloques.length === 0) {
+    return { error: "Escribe al menos un bloque horario. Ej: 08:30-12:30, 13:30-14:30" };
+  }
+
+  const minutosInicio = inicio.getHours() * 60 + inicio.getMinutes();
+  const minutosTermino = termino.getHours() * 60 + termino.getMinutes();
+
+  for (const bloque of bloques) {
+    if (!FORMATO_BLOQUE.test(bloque)) {
+      return { error: `El bloque "${bloque}" no tiene el formato HH:MM-HH:MM en 24 horas (ej: 08:30-12:30)` };
+    }
+    const [desde, hasta] = bloque.split("-");
+    if (aMinutos(desde) >= aMinutos(hasta)) {
+      return { error: `En el bloque "${bloque}" la hora de inicio debe ser menor que la de término` };
+    }
+    if (aMinutos(desde) < minutosInicio || aMinutos(hasta) > minutosTermino) {
+      return {
+        error: `El bloque "${bloque}" queda fuera del horario del operativo (${dosDigitos(inicio.getHours())}:${dosDigitos(inicio.getMinutes())} a ${dosDigitos(termino.getHours())}:${dosDigitos(termino.getMinutes())})`
+      };
+    }
+  }
+  return { bloques };
+}
+
+// Al elegir el inicio, el término se pone el mismo día (solo hay que ajustar la hora)
+$("fechaInicio").addEventListener("change", () => {
+  const inicio = $("fechaInicio").value; // ej: 2026-12-07T08:30
+  if (!inicio) return;
+  const termino = $("fechaTermino").value;
+  if (!termino || termino.slice(0, 10) !== inicio.slice(0, 10)) {
+    const hora = termino ? termino.slice(11, 16) : inicio.slice(11, 16);
+    $("fechaTermino").value = `${inicio.slice(0, 10)}T${hora}`;
+  }
+});
+
 $("formOperativo").addEventListener("submit", async (e) => {
   e.preventDefault();
-  if (perfilActual() !== "funcionario") {
-    return mostrarMensaje("Solo el perfil funcionario puede crear operativos", true);
+  if (!["funcionario", "admin"].includes(perfilActual())) {
+    return mostrarMensaje("Solo funcionario o admin pueden crear operativos", true);
   }
 
   const sede = $("sedeId").value;
-  const especies = Array.from($("especies").selectedOptions)
-    .map((o) => o.value)
-    .filter(Boolean);
+  const especies = Array.from($("especies").querySelectorAll("input:checked")).map((c) => c.value);
   const inicio = new Date($("fechaInicio").value);
   const termino = new Date($("fechaTermino").value);
 
@@ -235,15 +336,24 @@ $("formOperativo").addEventListener("submit", async (e) => {
     return mostrarMensaje("Elige una sede (si la lista está vacía, falló la carga del catálogo)", true);
   }
   if (especies.length === 0) {
-    return mostrarMensaje("Elige al menos una especie", true);
+    return mostrarMensaje("Marca al menos una especie", true);
   }
-  if (Number.isNaN(inicio.getTime()) || Number.isNaN(termino.getTime()) || termino < inicio) {
-    return mostrarMensaje("Revisa las fechas: el término no puede ser anterior al inicio", true);
+  if (Number.isNaN(inicio.getTime()) || Number.isNaN(termino.getTime())) {
+    return mostrarMensaje("Completa la fecha y hora de inicio y de término", true);
+  }
+  if (!mismoDia(inicio, termino)) {
+    return mostrarMensaje("El término debe ser el mismo día del inicio", true);
+  }
+  if (termino <= inicio) {
+    return mostrarMensaje("La hora de término debe ser mayor que la de inicio", true);
+  }
+
+  const lecturaBloques = leerBloques($("bloques").value, inicio, termino);
+  if (lecturaBloques.error) {
+    return mostrarMensaje(lecturaBloques.error, true);
   }
 
   try {
-    const bloquesHorarios = $("bloques").value.split(",").map((b) => b.trim()).filter(Boolean);
-
     await pedirApi("", {
       method: "POST",
       body: JSON.stringify({
@@ -252,7 +362,7 @@ $("formOperativo").addEventListener("submit", async (e) => {
         fechaInicio: inicio.toISOString(),
         fechaTermino: termino.toISOString(),
         cuposTotales: Number($("cupos").value),
-        bloquesHorarios
+        bloquesHorarios: lecturaBloques.bloques
       })
     });
     mostrarMensaje("Operativo creado");
@@ -264,6 +374,16 @@ $("formOperativo").addEventListener("submit", async (e) => {
 });
 
 // ===== Lista de operativos (HU-06) con acciones según perfil (HU-05) =====
+
+// Agrega una línea "Título: texto" a la tarjeta
+function lineaTarjeta(tarjeta, titulo, texto) {
+  const p = document.createElement("p");
+  const negrita = document.createElement("strong");
+  negrita.textContent = `${titulo}: `;
+  p.appendChild(negrita);
+  p.appendChild(document.createTextNode(texto));
+  tarjeta.appendChild(p);
+}
 
 async function cargarOperativos() {
   const ul = $("listaOperativos");
@@ -281,23 +401,56 @@ async function cargarOperativos() {
 
     lista.forEach((op) => {
       const opId = op._id || op.id;
-      const sede = estado.nombresSedes[op.sede] || op.sede;
-      const fecha = op.fechaInicio ? new Date(op.fechaInicio).toLocaleString("es-CL") : "sin fecha";
-      const especies = (op.especiesAtendidas || []).join(", ");
-      const bloques = (op.bloquesHorarios || []).join(", ") || "sin bloques";
+      const tarjeta = document.createElement("li");
+      tarjeta.className = "tarjeta";
 
-      const li = agregarItem(
-        ul,
-        `${sede} · ${fecha} · Especies: ${especies} · Bloques: ${bloques} · Estado: ${op.estado} · Cupos: ${op.cuposDisponibles}/${op.cuposTotales}`
-      );
+      const titulo = document.createElement("h3");
+      titulo.textContent = estado.nombresSedes[op.sede] || op.sede;
+      tarjeta.appendChild(titulo);
+
+      const especies = (op.especiesAtendidas || []).map((e) => estado.nombresEspecies[e] || e);
+      lineaTarjeta(tarjeta, "Fecha", formatoFecha(op.fechaInicio));
+      lineaTarjeta(tarjeta, "Horario", `${formatoHora(op.fechaInicio)} a ${formatoHora(op.fechaTermino)}`);
+      lineaTarjeta(tarjeta, "Bloques horarios", (op.bloquesHorarios || []).join(", ") || "sin bloques");
+      lineaTarjeta(tarjeta, "Especies", especies.join(", "));
+      lineaTarjeta(tarjeta, "Cupos", `${op.cuposDisponibles} / ${op.cuposTotales}`);
+      lineaTarjeta(tarjeta, "Estado", op.estado);
+
+      const acciones = document.createElement("div");
+      acciones.className = "acciones";
 
       if (esTutor()) {
-        agregarBoton(li, "Inscribir", () => inscribir(opId));
+        agregarBoton(acciones, "Inscribir", () => inscribir(opId));
       }
       if (["funcionario", "veterinario", "jefatura", "admin"].includes(perfil)) {
-        agregarBoton(li, "Ver inscripciones", () => cargarInscripcionesOperativo(opId));
+        agregarBoton(acciones, "Ver inscripciones", () => cargarInscripcionesOperativo(opId));
       }
+
+      // Eliminar: solo funcionario o admin, y solo los operativos creados por esa misma persona
+      const esMio = normalizarRut(op.funcionarioResponsable) === normalizarRut(estado.usuario?.rut);
+      if (["funcionario", "admin"].includes(perfil) && esMio) {
+        agregarBoton(acciones, "Eliminar", () => eliminarOperativo(opId));
+      }
+
+      tarjeta.appendChild(acciones);
+      ul.appendChild(tarjeta);
     });
+  } catch (err) {
+    mostrarMensaje(err.message, true);
+  }
+}
+
+async function eliminarOperativo(opId) {
+  if (!window.confirm("¿Eliminar este operativo? Esta acción no se puede deshacer.")) return;
+
+  try {
+    await pedirApi(`/${opId}`, { method: "DELETE" });
+    mostrarMensaje("Operativo eliminado");
+    if (estado.operativoActual === opId) {
+      estado.operativoActual = null;
+      $("listaInscripciones").innerHTML = "";
+    }
+    cargarOperativos();
   } catch (err) {
     mostrarMensaje(err.message, true);
   }
@@ -305,13 +458,16 @@ async function cargarOperativos() {
 
 // ===== HU-07 y HU-02: inscribir (si no hay cupo queda en lista de espera) =====
 
-function animalYaInscritoEnOperativo(operativoId, animalId) {
-  const inscs = estado.inscripcionesPorOperativo[operativoId] || [];
-  return inscs.some(
-    (i) =>
-      String(i.animalId || "").trim().toLowerCase() === String(animalId || "").trim().toLowerCase() &&
-      ["inscrito", "lista_espera"].includes(i.estado)
-  );
+// Un animal solo puede tener una inscripción activa (en cualquier operativo)
+function animalTieneInscripcionActiva(animalId) {
+  const buscado = String(animalId || "").trim().toLowerCase();
+  return Object.values(estado.inscripcionesPorOperativo)
+    .flat()
+    .some(
+      (i) =>
+        String(i.animalId || "").trim().toLowerCase() === buscado &&
+        ["inscrito", "lista_espera"].includes(i.estado)
+    );
 }
 
 async function inscribir(operativoId) {
@@ -324,8 +480,8 @@ async function inscribir(operativoId) {
   if (!animalId) {
     return mostrarMensaje("Ingresa el ID del animal (ej: SIM-000001)", true);
   }
-  if (animalYaInscritoEnOperativo(operativoId, animalId)) {
-    return mostrarMensaje(`El animal ${animalId} ya está inscrito en este operativo`, true);
+  if (animalTieneInscripcionActiva(animalId)) {
+    return mostrarMensaje(`El animal ${animalId} ya tiene una inscripción activa. Cancélala antes de inscribirlo de nuevo`, true);
   }
 
   try {
@@ -530,15 +686,10 @@ async function cargarInscripcionesOperativo(operativoId) {
         `${inscId} · Animal: ${ins.animalId} · Tutor: ${ins.tutorRut} · Estado: ${ins.estado}`
       );
 
-      // Solo funcionario y veterinario marcan asistencia; solo si la inscripción tiene cupo
-      if (["funcionario", "veterinario"].includes(perfil) && ins.estado === "inscrito") {
+      // Solo funcionario y admin marcan asistencia, y solo mientras la inscripción está "inscrito"
+      if (["funcionario", "admin"].includes(perfil) && ins.estado === "inscrito") {
         agregarBoton(li, "Asistió", () => marcarAsistencia(operativoId, inscId));
         agregarBoton(li, "No asistió", () => marcarInasistencia(operativoId, inscId));
-      }
-
-      // El admin puede cancelar inscripciones
-      if (perfil === "admin" && ["inscrito", "lista_espera"].includes(ins.estado)) {
-        agregarBoton(li, "Cancelar", () => cancelar(operativoId, inscId, ins.tutorRut));
       }
 
       // El veterinario pasa la inscripción al formulario clínico
